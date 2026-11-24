@@ -26,10 +26,15 @@ Los archivos no se envían a un backend ni a servicios externos. La extracción 
 Para proteger la memoria del navegador se aplican estos límites:
 
 - Archivo comprimido: 100 MB como máximo.
+- Cantidad de entradas: 10,000 como máximo.
+- Tamaño total declarado dentro del archivo: 1 GB como máximo, incluyendo entradas que después se omitan.
 - Archivo fuente individual extraído: 5 MB como máximo.
 - Suma de archivos fuente extraídos: 50 MB como máximo.
+- Ratio máximo de compresión para archivos fuente: 200:1.
+- La firma binaria debe coincidir con el formato declarado y cada entrada ZIP se valida mediante CRC durante la extracción.
+- Se rechazan rutas internas inseguras, duplicadas, excesivamente largas o con caracteres de control.
 - Se omiten binarios y directorios generados o de dependencias como `node_modules`, `dist`, `build`, `.git`, `coverage`, `vendor`, `.nuxt` y `.next`.
-- Los archivos RAR cifrados necesitan una contraseña y no se procesan desde esta interfaz.
+- Los archivos RAR cifrados, sólidos o multipartes no se procesan desde esta interfaz.
 
 ## Tecnologías
 

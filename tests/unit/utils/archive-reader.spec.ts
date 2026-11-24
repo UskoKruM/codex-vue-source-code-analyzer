@@ -1,6 +1,53 @@
 import JSZip from "jszip";
-import { describe, expect, it, vi } from "vitest";
-import { readArchive } from "@/utils/archive-reader";
+import { createExtractorFromData, type FileHeader } from "node-unrar-js";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    MAX_ARCHIVE_ENTRIES,
+    MAX_SOURCE_FILE_SIZE,
+    readArchive
+} from "@/utils/archive-reader";
+
+vi.mock("node-unrar-js", () => ({
+    createExtractorFromData: vi.fn()
+}));
+
+const mockedCreateExtractor = vi.mocked(createExtractorFromData);
+
+const defaultRarFlags = {
+    authInfo: false,
+    headerEncrypted: false,
+    lock: false,
+    recoveryRecord: false,
+    solid: false,
+    volume: false
+};
+
+function rarFile(): File {
+    return new File([
+        new Uint8Array([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00])
+    ], "project.rar", { type: "application/vnd.rar" });
+}
+
+function rarHeader(overrides: Partial<FileHeader> = {}): FileHeader {
+    return {
+        name: "src/main.ts",
+        flags: { directory: false, encrypted: false, solid: false },
+        packSize: 20,
+        unpSize: 20,
+        crc: 0,
+        time: "2026-01-01T00:00:00.000",
+        unpVer: "5.0",
+        method: "Normal",
+        comment: "",
+        ...overrides
+    };
+}
+
+function generator<T>(values: T[]): Generator<T> {
+    return (function* generate() {
+        yield* values;
+    })();
+}
 
 async function zipFile(entries: Record<string, string | Uint8Array>): Promise<File> {
     const zip = new JSZip();
@@ -12,6 +59,14 @@ async function zipFile(entries: Record<string, string | Uint8Array>): Promise<Fi
 }
 
 describe("readArchive", () => {
+    beforeEach(() => {
+        mockedCreateExtractor.mockReset();
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+            ok: true,
+            arrayBuffer: () => Promise.resolve(new ArrayBuffer(1))
+        }));
+    });
+
     it("extracts supported source files and reports progress", async () => {
         const archive = await zipFile({
             "src/App.vue": "<template>\n  <main />\n</template>",
@@ -46,6 +101,138 @@ describe("readArchive", () => {
 
     it("surfaces invalid ZIP errors", async () => {
         await expect(readArchive(new File(["not-a-zip"], "broken.zip"), vi.fn()))
-            .rejects.toThrow();
+            .rejects.toThrow("El contenido del archivo no corresponde a un ZIP válido.");
+    });
+
+    it("rejects empty archives at the reader boundary", async () => {
+        await expect(readArchive(new File([], "empty.zip"), vi.fn()))
+            .rejects.toThrow("El archivo está vacío.");
+    });
+
+    it("rejects a fake RAR before loading the WebAssembly extractor", async () => {
+        await expect(readArchive(new File(["not-a-rar"], "broken.rar"), vi.fn()))
+            .rejects.toThrow("El contenido del archivo no corresponde a un RAR válido.");
+        expect(mockedCreateExtractor).not.toHaveBeenCalled();
+    });
+
+    it("rejects solid RAR archives before extracting their contents", async () => {
+        const extract = vi.fn();
+        mockedCreateExtractor.mockResolvedValue({
+            getFileList: () => ({
+                arcHeader: { comment: "", flags: { ...defaultRarFlags, solid: true } },
+                fileHeaders: generator([rarHeader({ flags: { directory: false, encrypted: false, solid: true } })])
+            }),
+            extract
+        } as never);
+
+        await expect(readArchive(rarFile(), vi.fn()))
+            .rejects.toThrow("Los archivos RAR multipartes o sólidos no son compatibles por seguridad.");
+        expect(extract).not.toHaveBeenCalled();
+    });
+
+    it("rejects encrypted RAR entries before extraction", async () => {
+        const extract = vi.fn();
+        mockedCreateExtractor.mockResolvedValue({
+            getFileList: () => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                fileHeaders: generator([rarHeader({ flags: { directory: false, encrypted: true, solid: false } })])
+            }),
+            extract
+        } as never);
+
+        await expect(readArchive(rarFile(), vi.fn()))
+            .rejects.toThrow("Los archivos RAR cifrados no son compatibles.");
+        expect(extract).not.toHaveBeenCalled();
+    });
+
+    it("extracts only preflight-approved RAR source entries", async () => {
+        const content = new TextEncoder().encode("export const x=1;");
+        const sourceHeader = rarHeader({ packSize: content.byteLength, unpSize: content.byteLength });
+        const ignoredHeader = rarHeader({ name: "public/logo.png", packSize: 3, unpSize: 3 });
+        mockedCreateExtractor.mockResolvedValue({
+            getFileList: () => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                fileHeaders: generator([sourceHeader, ignoredHeader])
+            }),
+            extract: vi.fn(({ files }: { files: string[] }) => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                files: generator(files.map((name) => ({
+                    fileHeader: sourceHeader,
+                    extraction: name === sourceHeader.name ? content : new Uint8Array()
+                })))
+            }))
+        } as never);
+
+        const result = await readArchive(rarFile(), vi.fn());
+
+        expect(result.files).toHaveLength(1);
+        expect(result.files[0]?.path).toBe("src/main.ts");
+        expect(result.ignoredFiles).toBe(1);
+    });
+
+    it("rejects unsafe traversal paths", async () => {
+        const archive = await zipFile({ "../outside.ts": "export const unsafe = true;" });
+
+        await expect(readArchive(archive, vi.fn()))
+            .rejects.toThrow("El archivo comprimido contiene una ruta interna no segura.");
+    });
+
+    it("rejects source entries whose declared size is over the per-file limit", async () => {
+        const archive = await zipFile({
+            "src/oversized.ts": new Uint8Array(MAX_SOURCE_FILE_SIZE + 1).fill(65)
+        });
+
+        await expect(readArchive(archive, vi.fn()))
+            .rejects.toThrow("Un archivo de código supera el límite seguro de 5 MB.");
+    });
+
+    it("rejects suspicious compression ratios before extracting the source", async () => {
+        const zip = new JSZip();
+        zip.file("src/repeated.ts", "a".repeat(500_000));
+        const data = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE", compressionOptions: { level: 9 } });
+        const archive = new File([data], "project.zip", { type: "application/zip" });
+
+        await expect(readArchive(archive, vi.fn()))
+            .rejects.toThrow("El archivo comprimido contiene una entrada con una compresión sospechosa.");
+    });
+
+    it("allows small repetitive source files below the ratio-check threshold", async () => {
+        const zip = new JSZip();
+        zip.file("src/small.ts", "a".repeat(1_000));
+        const data = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE", compressionOptions: { level: 9 } });
+        const archive = new File([data], "project.zip", { type: "application/zip" });
+
+        const result = await readArchive(archive, vi.fn());
+
+        expect(result.files).toHaveLength(1);
+        expect(result.files[0]?.size).toBe(1_000);
+    });
+
+    it("rejects ZIP entries whose CRC does not match their extracted content", async () => {
+        const zip = new JSZip();
+        zip.file("main.ts", "export const ready = true;");
+        const data = await zip.generateAsync({ type: "arraybuffer", compression: "STORE" });
+        const bytes = new Uint8Array(data);
+        const view = new DataView(data);
+        const fileNameLength = view.getUint16(26, true);
+        const extraLength = view.getUint16(28, true);
+        const contentOffset = 30 + fileNameLength + extraLength;
+        bytes[contentOffset] = (bytes[contentOffset] ?? 0) ^ 0xff;
+        const archive = new File([data], "corrupted.zip", { type: "application/zip" });
+
+        await expect(readArchive(archive, vi.fn()))
+            .rejects.toThrow("El archivo ZIP está dañado: la verificación CRC no coincide.");
+    });
+
+    it("rejects archives with too many entries", async () => {
+        const zip = new JSZip();
+        for (let index = 0; index <= MAX_ARCHIVE_ENTRIES; index += 1) {
+            zip.file(`file-${index}.ts`, "");
+        }
+        const data = await zip.generateAsync({ type: "arraybuffer" });
+        const archive = new File([data], "many-files.zip", { type: "application/zip" });
+
+        await expect(readArchive(archive, vi.fn()))
+            .rejects.toThrow("El archivo comprimido supera el límite de 10,000 entradas.");
     });
 });

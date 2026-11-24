@@ -44,6 +44,21 @@ test("reports invalid and corrupted archives without displaying a report", async
     });
     await expect(page.getByRole("alert")).toContainText("No pudimos analizar el archivo");
     await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toHaveCount(0);
+
+    const suspiciousZip = new JSZip();
+    suspiciousZip.file("src/repeated.ts", "a".repeat(500_000));
+    const suspiciousArchive = await suspiciousZip.generateAsync({
+        type: "nodebuffer",
+        compression: "DEFLATE",
+        compressionOptions: { level: 9 }
+    });
+    await page.locator("input[type='file']").setInputFiles({
+        name: "suspicious.zip",
+        mimeType: "application/zip",
+        buffer: suspiciousArchive
+    });
+    await expect(page.getByRole("alert")).toContainText("compresión sospechosa");
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toHaveCount(0);
 });
 
 test("filters, searches, sorts and progressively reveals report rows", async ({ page }) => {
