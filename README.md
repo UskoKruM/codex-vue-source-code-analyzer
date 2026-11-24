@@ -88,21 +88,21 @@ El schema exige un nombre no vacío compuesto por letras, números, guion o guio
 
 ## 🧪 Scripts disponibles
 
-| Comando | Descripción |
-| --- | --- |
-| `npm run dev` | Inicia Vite en modo desarrollo. |
-| `npm run build` | Genera el bundle de producción en `dist/`. |
-| `npm run preview` | Sirve el build generado. |
-| `npm run lint` | Ejecuta ESLint sobre TypeScript y Vue. |
-| `npm run lint:fix` | Corrige automáticamente reglas aplicables. |
-| `npm run typecheck` | Ejecuta el análisis estático con `vue-tsc`. |
-| `npm run test` | Ejecuta las pruebas unitarias. |
-| `npm run test:unit` | Ejecuta Vitest una vez. |
-| `npm run test:unit:watch` | Ejecuta Vitest en modo observación. |
-| `npm run test:coverage` | Genera cobertura en `coverage/`. |
-| `npm run test:e2e` | Ejecuta Playwright en Chromium. |
-| `npm run test:e2e:ui` | Abre la interfaz de Playwright. |
-| `npm run test:all` | Ejecuta pruebas unitarias y E2E. |
+| Comando                   | Descripción                                 |
+| ------------------------- | ------------------------------------------- |
+| `npm run dev`             | Inicia Vite en modo desarrollo.             |
+| `npm run build`           | Genera el bundle de producción en `dist/`.  |
+| `npm run preview`         | Sirve el build generado.                    |
+| `npm run lint`            | Ejecuta ESLint sobre TypeScript y Vue.      |
+| `npm run lint:fix`        | Corrige automáticamente reglas aplicables.  |
+| `npm run typecheck`       | Ejecuta el análisis estático con `vue-tsc`. |
+| `npm run test`            | Ejecuta las pruebas unitarias.              |
+| `npm run test:unit`       | Ejecuta Vitest una vez.                     |
+| `npm run test:unit:watch` | Ejecuta Vitest en modo observación.         |
+| `npm run test:coverage`   | Genera cobertura en `coverage/`.            |
+| `npm run test:e2e`        | Ejecuta Playwright en Chromium.             |
+| `npm run test:e2e:ui`     | Abre la interfaz de Playwright.             |
+| `npm run test:all`        | Ejecuta pruebas unitarias y E2E.            |
 
 Antes de la primera ejecución E2E puede ser necesario instalar el navegador administrado por Playwright:
 
@@ -171,3 +171,14 @@ npm run test:unit
 npm run build
 npm run test:e2e
 ```
+
+# 🌍 Por si deseas contactarme 👨‍💻 :
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-Oscar_Garcia-0077B5?style=for-the-badge&logo=linkedin&logoColor=white&labelColor=101010)](https://pe.linkedin.com/in/uskokrum2010)
+[![YouTube](https://img.shields.io/badge/YouTube-UskoKruM2010-FF0000?style=for-the-badge&logo=youtube&logoColor=white&labelColor=101010)](https://youtube.com/uskokrum2010)
+[![Twitter](https://img.shields.io/badge/Twitter-@uskokrum2010-1DA1F2?style=for-the-badge&logo=twitter&logoColor=white&labelColor=101010)](https://twitter.com/uskokrum2010)
+[![Instagram](https://img.shields.io/badge/Instagram-@uskokrum2010-E4405F?style=for-the-badge&logo=instagram&logoColor=white&labelColor=101010)](https://instagram.com/uskokrum2010)
+[![Facebook](https://img.shields.io/badge/Facebook-@uskokrum2010-1877F2?style=for-the-badge&logo=facebook&logoColor=white&labelColor=101010)](https://facebook.com/uskokrum2010)
+[![Udemy](https://img.shields.io/badge/Udemy-Oscar_Garcia-EC5252?style=for-the-badge&logo=udemy&logoColor=white&labelColor=101010)](https://www.udemy.com/course/sql-para-administracion-de-bases-de-datos-con-mysql/)
+[![Web](https://img.shields.io/badge/My_Website-uskokrum2010.com-14a1f0?style=for-the-badge&logo=dev.to&logoColor=white&labelColor=101010)](https://uskokrum2010.com)
+[![Email](https://img.shields.io/badge/uskokrum2010@gmail.com-mi_email_personal-D14836?style=for-the-badge&logo=gmail&logoColor=white&labelColor=101010)](mailto:uskokrum2010@gmail.com)
