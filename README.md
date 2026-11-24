@@ -1,0 +1,159 @@
+# Analizador de código fuente
+
+Aplicación web para inspeccionar proyectos de programación comprimidos en `.zip` o `.rar`. El análisis ocurre por completo en el navegador: extrae el contenido, identifica archivos de código, cuenta las líneas no vacías y presenta la distribución por lenguaje, extensión y archivo.
+
+El nombre visible de la aplicación se toma de `VITE_APP_NAME`, definido en `.env`.
+
+## Funcionalidad
+
+- Carga mediante selector de archivos o arrastrar y soltar.
+- Lectura local de archivos ZIP con JSZip y RAR con `node-unrar-js`/WebAssembly.
+- Validación de formato, tamaño y contenido con Zod.
+- Conteo de líneas con contenido; las líneas vacías o compuestas solo por espacios no se contabilizan.
+- Detección de más de 40 extensiones y nombres especiales como `Dockerfile` y `Makefile`.
+- Resumen de líneas, archivos, lenguajes, extensiones, tamaño e ignorados.
+- Distribución porcentual por lenguaje y por extensión.
+- Tabla detallada con búsqueda, filtro, ordenación y carga progresiva.
+- Exportación del detalle en CSV compatible con Excel.
+- Modo claro/oscuro persistente, detección inicial del sistema y transiciones suaves.
+- Interfaz responsive, accesible por teclado y compatible con preferencias de movimiento reducido.
+- Animaciones de entrada mediante `animate.css`.
+
+## Privacidad y límites
+
+Los archivos no se envían a un backend ni a servicios externos. La extracción y el análisis se ejecutan en la sesión actual del navegador.
+
+Para proteger la memoria del navegador se aplican estos límites:
+
+- Archivo comprimido: 100 MB como máximo.
+- Archivo fuente individual extraído: 5 MB como máximo.
+- Suma de archivos fuente extraídos: 50 MB como máximo.
+- Se omiten binarios y directorios generados o de dependencias como `node_modules`, `dist`, `build`, `.git`, `coverage`, `vendor`, `.nuxt` y `.next`.
+- Los archivos RAR cifrados necesitan una contraseña y no se procesan desde esta interfaz.
+
+## Tecnologías
+
+- Vue 3 + Composition API + TypeScript estricto.
+- Vite 8.
+- Tailwind CSS 4 y `@nuxt/ui` 4.
+- Zod 4 para schemas.
+- JSZip y `node-unrar-js` para extracción.
+- Roboto descargada durante el build con `vite-plugin-webfont-dl`.
+- `animate.css` para transiciones de entrada.
+- ESLint 10 y configuración TypeScript/Vue con información de tipos.
+- Vitest 5, Vue Test Utils y jsdom para pruebas unitarias.
+- Playwright para pruebas E2E en Chromium.
+
+Las dependencias fueron instaladas el 3 de octubre de 2026 usando las versiones más recientes compatibles con Node 24. TypeScript se mantiene en `6.0.3`: TypeScript 7 todavía no es compatible con la cadena actual de `vue-tsc` y `typescript-eslint`.
+
+## Requisitos
+
+- Node.js `^24.0.0`.
+- npm `>=12.0.0`.
+
+## Instalación y ejecución
+
+```bash
+npm install
+npm run dev
+```
+
+La aplicación se abre por defecto en `http://localhost:3000`.
+
+Para crear y previsualizar el build de producción:
+
+```bash
+npm run build
+npm run preview
+```
+
+## Variables de entorno
+
+Crea `.env` a partir del ejemplo incluido y define el nombre de la aplicación:
+
+```dotenv
+VITE_APP_NAME=mi-analizador
+```
+
+El schema exige una cadena no vacía compuesta por letras, números, guion o guion bajo. Vite usa la variable en el título del documento y Vue la consume desde `src/config/env.ts` para el encabezado y el pie de página.
+
+## Scripts disponibles
+
+| Comando | Descripción |
+| --- | --- |
+| `npm run dev` | Inicia Vite en modo desarrollo. |
+| `npm run build` | Genera el bundle de producción en `dist/`. |
+| `npm run preview` | Sirve el build generado. |
+| `npm run lint` | Ejecuta ESLint sobre TypeScript y Vue. |
+| `npm run lint:fix` | Corrige automáticamente reglas aplicables. |
+| `npm run typecheck` | Ejecuta el análisis estático con `vue-tsc`. |
+| `npm run test` | Ejecuta las pruebas unitarias. |
+| `npm run test:unit` | Ejecuta Vitest una vez. |
+| `npm run test:unit:watch` | Ejecuta Vitest en modo observación. |
+| `npm run test:coverage` | Genera cobertura en `coverage/`. |
+| `npm run test:e2e` | Ejecuta Playwright en Chromium. |
+| `npm run test:e2e:ui` | Abre la interfaz de Playwright. |
+| `npm run test:all` | Ejecuta pruebas unitarias y E2E. |
+
+Antes de la primera ejecución E2E puede ser necesario instalar el navegador administrado por Playwright:
+
+```bash
+npx playwright install chromium
+```
+
+## Estructura
+
+```text
+src/
+├── assets/                 # CSS global, tokens y diseño responsive
+├── components/             # Carga, resumen, breakdowns y tabla
+├── composables/            # Tema y flujo reactivo de análisis
+├── config/                 # Lectura y validación del entorno
+├── schemas/                # Schemas Zod del archivo comprimido
+├── types/                  # Contratos del dominio
+├── utils/                  # Extracción, detección, conteo y formato
+├── App.vue
+└── main.ts
+tests/
+├── e2e/                    # Flujo completo en navegador
+├── unit/
+│   ├── components/
+│   ├── composables/
+│   ├── schemas/
+│   └── utils/
+├── playwright.config.ts
+└── setup.ts
+```
+
+Las pruebas reflejan la organización de `src` para facilitar localizar el test asociado a cada módulo.
+
+## Flujo técnico
+
+1. `archiveFileSchema` valida tipo lógico, extensión, contenido y tamaño.
+2. `readArchive` selecciona el lector ZIP o RAR.
+3. Cada entrada se normaliza, se filtra por ruta/extensión y se comprueba para evitar contenido binario.
+4. `countNonBlankLines` divide por saltos de línea y conserva solo líneas cuyo `trim()` no está vacío.
+5. `analyzeProjectFiles` genera métricas por archivo y agregaciones por lenguaje y extensión.
+6. Los componentes reciben el reporte tipado, lo filtran y lo visualizan sin mutar el archivo original.
+
+El porcentaje se calcula sobre el total de líneas no vacías:
+
+```text
+porcentaje = (líneas del grupo / líneas totales) × 100
+```
+
+## Extender lenguajes
+
+Las asociaciones se mantienen en `src/utils/language-map.ts`. Para añadir soporte, incorpora una entrada a `languageByExtension` con el nombre y color del lenguaje. Los nombres de archivo sin extensión se incorporan en `languageByFilename`.
+
+## Calidad
+
+La configuración activa TypeScript estricto, ESLint con reglas informadas por tipos, Vitest con reporte de cobertura y Playwright con capturas/trazas en fallos. El flujo recomendado antes de integrar cambios es:
+
+```bash
+npm run typecheck
+npm run lint
+npm run test:unit
+npm run build
+npm run test:e2e
+```

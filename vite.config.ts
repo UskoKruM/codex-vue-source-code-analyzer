@@ -19,7 +19,7 @@ export function createViteConfig(enableDevTools: boolean): UserConfig {
             }),
             vue(),
             enableDevTools && vueDevTools(),
-            webfontDownload(["https://fonts.googleapis.com/css2?family=Montserrat:wght@100..900&display=swap"])
+            webfontDownload(["https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,100..900;1,100..900&display=swap"])
         ],
         resolve: {
             alias: {

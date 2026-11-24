@@ -14,10 +14,10 @@ export default mergeConfig(
                 reporter: ["text", "json-summary", "html", "lcov"],
                 reportsDirectory: "./coverage",
                 thresholds: {
-                    branches: 1,
-                    functions: 1,
-                    lines: 1,
-                    statements: 1
+                    branches: 65,
+                    functions: 65,
+                    lines: 65,
+                    statements: 65
                 }
             },
             environment: "jsdom",

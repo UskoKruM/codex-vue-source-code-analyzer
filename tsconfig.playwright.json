@@ -1,6 +1,7 @@
 {
     "extends": "./tsconfig.node.json",
     "compilerOptions": {
+        "lib": ["DOM", "ES2022"],
         "noUncheckedIndexedAccess": true,
         "paths": {
             "@/*": ["./src/*"],
