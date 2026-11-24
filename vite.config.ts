@@ -7,8 +7,11 @@ import vueDevTools from "vite-plugin-vue-devtools";
 import webfontDownload from "vite-plugin-webfont-dl";
 import { parseEnvironment } from "./src/config/environment.schema.ts";
 
-export function createViteConfig(enableDevTools: boolean): UserConfig {
+const projectRoot = fileURLToPath(new URL(".", import.meta.url));
+
+export function createViteConfig(enableDevTools: boolean, base = "/"): UserConfig {
     return {
+        base,
         build: {
             outDir: "dist"
         },
@@ -34,7 +37,7 @@ export function createViteConfig(enableDevTools: boolean): UserConfig {
 }
 
 export default defineConfig(({ command, mode }) => {
-    parseEnvironment(loadEnv(mode, process.cwd(), "VITE_"));
+    const environment = parseEnvironment(loadEnv(mode, projectRoot, "VITE_"));
 
-    return createViteConfig(command === "serve" && mode === "development");
+    return createViteConfig(command === "serve" && mode === "development", environment.VITE_BASE_PATH);
 });

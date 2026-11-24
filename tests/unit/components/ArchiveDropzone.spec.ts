@@ -51,6 +51,17 @@ describe("ArchiveDropzone", () => {
         expect(failed.get("[role='alert']").text()).toContain("Formato no compatible.");
     });
 
+    it("permite cancelar un análisis en curso", async () => {
+        const wrapper = mount(ArchiveDropzone, {
+            props: { status: "extracting", progress: 64, errorMessage: "" },
+            global
+        });
+
+        await wrapper.get(".cancel-analysis").trigger("click");
+
+        expect(wrapper.emitted("cancel")).toHaveLength(1);
+    });
+
     it("muestra el estado completado", () => {
         const wrapper = mount(ArchiveDropzone, {
             props: { status: "complete", progress: 100, errorMessage: "" },

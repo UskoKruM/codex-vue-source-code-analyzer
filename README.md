@@ -1,25 +1,26 @@
-# Analizador de código fuente
+# 🔎 Analizador de código fuente
 
-Aplicación web para inspeccionar proyectos de programación comprimidos en `.zip` o `.rar`. El análisis ocurre por completo en el navegador: extrae el contenido, identifica archivos de código, cuenta las líneas no vacías y presenta la distribución por lenguaje, extensión y archivo.
+Aplicación web para inspeccionar proyectos de programación comprimidos en `.zip` o `.rar`. El análisis ocurre por completo en un Web Worker aislado dentro del navegador: extrae el contenido, identifica archivos de código, cuenta las líneas no vacías y presenta la distribución por lenguaje, extensión y archivo.
 
 El nombre visible de la aplicación se toma de `VITE_APP_NAME`, definido en `.env`.
 
-## Funcionalidad
+## ✨ Funcionalidad
 
 - Carga mediante selector de archivos o arrastrar y soltar.
 - Lectura local de archivos ZIP con JSZip y RAR con `node-unrar-js`/WebAssembly.
+- Procesamiento aislado en un Web Worker, con cancelación manual y límite de tiempo.
 - Validación de formato, tamaño y contenido con Zod.
 - Conteo de líneas con contenido; las líneas vacías o compuestas solo por espacios no se contabilizan.
 - Detección de más de 40 extensiones y nombres especiales como `Dockerfile` y `Makefile`.
 - Resumen de líneas, archivos, lenguajes, extensiones, tamaño e ignorados.
 - Distribución porcentual por lenguaje y por extensión.
 - Tabla detallada con búsqueda, filtro, ordenación y carga progresiva.
-- Exportación del detalle en CSV compatible con Excel.
+- Exportación del detalle en CSV y TXT, con neutralización de fórmulas para hojas de cálculo.
 - Modo claro/oscuro persistente, detección inicial del sistema y transiciones suaves.
 - Interfaz responsive, accesible por teclado y compatible con preferencias de movimiento reducido.
 - Animaciones de entrada mediante `animate.css`.
 
-## Privacidad y límites
+## 🔒 Privacidad y límites
 
 Los archivos no se envían a un backend ni a servicios externos. La extracción y el análisis se ejecutan en la sesión actual del navegador.
 
@@ -31,12 +32,14 @@ Para proteger la memoria del navegador se aplican estos límites:
 - Archivo fuente individual extraído: 5 MB como máximo.
 - Suma de archivos fuente extraídos: 50 MB como máximo.
 - Ratio máximo de compresión para archivos fuente: 200:1.
+- La cuota RAR se aplica también a cada bloque real que WebAssembly intenta escribir, antes de reservarlo en memoria.
+- El proceso aislado se puede cancelar y termina automáticamente si supera los 2 minutos.
 - La firma binaria debe coincidir con el formato declarado y cada entrada ZIP se valida mediante CRC durante la extracción.
 - Se rechazan rutas internas inseguras, duplicadas, excesivamente largas o con caracteres de control.
 - Se omiten binarios y directorios generados o de dependencias como `node_modules`, `dist`, `build`, `.git`, `coverage`, `vendor`, `.nuxt` y `.next`.
 - Los archivos RAR cifrados, sólidos o multipartes no se procesan desde esta interfaz.
 
-## Tecnologías
+## 🧰 Tecnologías
 
 - Vue 3 + Composition API + TypeScript estricto.
 - Vite 8.
@@ -51,12 +54,12 @@ Para proteger la memoria del navegador se aplican estos límites:
 
 Las dependencias fueron instaladas el 3 de octubre de 2026 usando las versiones más recientes compatibles con Node 24. TypeScript se mantiene en `6.0.3`: TypeScript 7 todavía no es compatible con la cadena actual de `vue-tsc` y `typescript-eslint`.
 
-## Requisitos
+## ✅ Requisitos
 
 - Node.js `^24.0.0`.
 - npm `>=12.0.0`.
 
-## Instalación y ejecución
+## 🚀 Instalación y ejecución
 
 ```bash
 npm install
@@ -72,17 +75,18 @@ npm run build
 npm run preview
 ```
 
-## Variables de entorno
+## ⚙️ Variables de entorno
 
 Crea `.env` a partir del ejemplo incluido y define el nombre de la aplicación:
 
 ```dotenv
 VITE_APP_NAME=mi-analizador
+VITE_BASE_PATH=/
 ```
 
-El schema exige una cadena no vacía compuesta por letras, números, guion o guion bajo. Vite usa la variable en el título del documento y Vue la consume desde `src/config/env.ts` para el encabezado y el pie de página.
+El schema exige un nombre no vacío compuesto por letras, números, guion o guion bajo. Para desplegar bajo una subruta, configura una ruta absoluta terminada en `/`, por ejemplo `VITE_BASE_PATH=/tools/source-analyzer/`. Vite, el router y los recursos públicos utilizarán el mismo prefijo.
 
-## Scripts disponibles
+## 🧪 Scripts disponibles
 
 | Comando | Descripción |
 | --- | --- |
@@ -106,7 +110,7 @@ Antes de la primera ejecución E2E puede ser necesario instalar el navegador adm
 npx playwright install chromium
 ```
 
-## Estructura
+## 🗂️ Estructura
 
 ```text
 src/
@@ -117,6 +121,7 @@ src/
 ├── schemas/                # Schemas Zod del archivo comprimido
 ├── types/                  # Contratos del dominio
 ├── utils/                  # Extracción, detección, conteo y formato
+├── workers/                # Worker aislado, protocolo y cliente cancelable
 ├── App.vue
 └── main.ts
 tests/
@@ -125,21 +130,23 @@ tests/
 │   ├── components/
 │   ├── composables/
 │   ├── schemas/
-│   └── utils/
+│   ├── utils/
+│   └── workers/
 ├── playwright.config.ts
 └── setup.ts
 ```
 
 Las pruebas reflejan la organización de `src` para facilitar localizar el test asociado a cada módulo.
 
-## Flujo técnico
+## 🔄 Flujo técnico
 
 1. `archiveFileSchema` valida tipo lógico, extensión, contenido y tamaño.
 2. `readArchive` selecciona el lector ZIP o RAR.
-3. Cada entrada se normaliza, se filtra por ruta/extensión y se comprueba para evitar contenido binario.
-4. `countNonBlankLines` divide por saltos de línea y conserva solo líneas cuyo `trim()` no está vacío.
-5. `analyzeProjectFiles` genera métricas por archivo y agregaciones por lenguaje y extensión.
-6. Los componentes reciben el reporte tipado, lo filtran y lo visualizan sin mutar el archivo original.
+3. Un Web Worker extraíble y terminable ejecuta el procesamiento sin bloquear la interfaz.
+4. Cada entrada se normaliza, se filtra por ruta/extensión y se comprueba para evitar contenido binario.
+5. El contador UTF-8 procesa los bloques incrementalmente y descarta el código fuente después de obtener líneas y tamaño.
+6. `analyzeProjectFiles` genera métricas por archivo y agregaciones por lenguaje y extensión.
+7. Los componentes reciben únicamente el reporte tipado, nunca el contenido de los archivos fuente.
 
 El porcentaje se calcula sobre el total de líneas no vacías:
 
@@ -147,13 +154,15 @@ El porcentaje se calcula sobre el total de líneas no vacías:
 porcentaje = (líneas del grupo / líneas totales) × 100
 ```
 
-## Extender lenguajes
+## 🧩 Extender lenguajes
 
 Las asociaciones se mantienen en `src/utils/language-map.ts`. Para añadir soporte, incorpora una entrada a `languageByExtension` con el nombre y color del lenguaje. Los nombres de archivo sin extensión se incorporan en `languageByFilename`.
 
-## Calidad
+## 🛡️ Calidad
 
 La configuración activa TypeScript estricto, ESLint con reglas informadas por tipos, Vitest con reporte de cobertura y Playwright con capturas/trazas en fallos. El flujo recomendado antes de integrar cambios es:
+
+La suite valida, entre otros escenarios, archivos fuente vacíos, ZIP dañados, rutas inseguras, ratios de compresión sospechosos, cuotas reales de escritura RAR, conteo incremental UTF-8, cancelación, timeout, errores del Worker, exportaciones seguras y comportamiento responsive.
 
 ```bash
 npm run typecheck

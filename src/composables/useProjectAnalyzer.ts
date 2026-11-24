@@ -1,8 +1,7 @@
-import { computed, ref } from "vue";
+import { computed, getCurrentScope, onScopeDispose, ref } from "vue";
 import { archiveFileSchema } from "@/schemas/archive.schema";
 import type { AnalysisStatus, ProjectAnalysis } from "@/types/analysis";
-import { analyzeProjectFiles } from "@/utils/code-analyzer";
-import { readArchive } from "@/utils/archive-reader";
+import { startProjectAnalysis, type WorkerAnalysisTask } from "@/workers/project-analyzer.client";
 
 function getErrorMessage(error: unknown): string {
     if (error instanceof Error) {
@@ -17,8 +16,12 @@ export function useProjectAnalyzer() {
     const errorMessage = ref("");
     const analysis = ref<ProjectAnalysis>();
     const isProcessing = computed(() => ["validating", "extracting", "analyzing"].includes(status.value));
+    let activeTask: WorkerAnalysisTask | undefined;
+    let runId = 0;
 
     async function analyze(file: File): Promise<void> {
+        activeTask?.cancel();
+        const currentRunId = ++runId;
         status.value = "validating";
         progress.value = 4;
         errorMessage.value = "";
@@ -32,31 +35,49 @@ export function useProjectAnalyzer() {
 
         try {
             status.value = "extracting";
-            const result = await readArchive(validation.data, (value) => {
-                progress.value = Math.max(8, Math.round(value * 0.86));
+            const task = startProjectAnalysis(validation.data, (nextStatus, value) => {
+                if (currentRunId === runId) {
+                    status.value = nextStatus;
+                    progress.value = value;
+                }
             });
-            if (result.files.length === 0) {
-                throw new Error("No se encontraron archivos de código fuente compatibles en el proyecto.");
+            activeTask = task;
+            const result = await task.promise;
+            if (currentRunId !== runId) {
+                return;
             }
-
-            status.value = "analyzing";
-            progress.value = 94;
-            analysis.value = analyzeProjectFiles(result.files, validation.data, result.ignoredFiles);
+            activeTask = undefined;
+            analysis.value = result;
             progress.value = 100;
             status.value = "complete";
         } catch (error) {
+            if (currentRunId !== runId) {
+                return;
+            }
+            activeTask = undefined;
             errorMessage.value = getErrorMessage(error);
             status.value = "error";
             progress.value = 0;
         }
     }
 
-    function reset(): void {
-        analysis.value = undefined;
+    function cancel(): void {
+        runId += 1;
+        activeTask?.cancel();
+        activeTask = undefined;
         errorMessage.value = "";
         progress.value = 0;
         status.value = "idle";
     }
 
-    return { analysis, analyze, errorMessage, isProcessing, progress, reset, status };
+    function reset(): void {
+        cancel();
+        analysis.value = undefined;
+    }
+
+    if (getCurrentScope()) {
+        onScopeDispose(cancel);
+    }
+
+    return { analysis, analyze, cancel, errorMessage, isProcessing, progress, reset, status };
 }

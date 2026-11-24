@@ -547,6 +547,13 @@ select:focus-visible,
     font-weight: 800;
 }
 
+.dropzone .cancel-analysis {
+    margin-top: 8px;
+    background: transparent !important;
+    color: var(--muted) !important;
+    box-shadow: none;
+}
+
 .error-banner {
     position: absolute;
     right: 0;

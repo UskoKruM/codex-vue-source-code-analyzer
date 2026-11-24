@@ -103,3 +103,36 @@ test("downloads CSV and TXT reports with an identifiable UTC timestamp", async (
     expect(txtContent).toContain("Archivo\tLenguaje\tExtensión\tLíneas\tPorcentaje\tBytes");
     expect(txtContent).toContain("src/module-01.vue\tVue\tvue");
 });
+
+test("neutralizes archive paths that spreadsheet applications could execute as formulas", async ({ page }) => {
+    const zip = new JSZip();
+    zip.file("=2+2.ts", "export const value = 4;\n");
+    zip.file("+SUM(1,2).js", "export const total = 3;\n");
+    zip.file("@danger.py", "print('safe')\n");
+    zip.file("-1.sql", "select 1;\n");
+    const archive = await zip.generateAsync({ type: "nodebuffer" });
+
+    await page.goto("/");
+    await page.locator("input[type='file']").setInputFiles({
+        name: "formula-project.zip",
+        mimeType: "application/zip",
+        buffer: archive
+    });
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toBeVisible();
+
+    const csvPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Exportar CSV" }).click();
+    const csvContent = await downloadedText(await csvPromise);
+    expect(csvContent).toContain('"\'=2+2.ts"');
+    expect(csvContent).toContain('"\'+SUM(1,2).js"');
+    expect(csvContent).toContain('"\'@danger.py"');
+    expect(csvContent).toContain('"\'-1.sql"');
+
+    const txtPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Exportar TXT" }).click();
+    const txtContent = await downloadedText(await txtPromise);
+    expect(txtContent).toContain("'=2+2.ts\tTypeScript\tts");
+    expect(txtContent).toContain("'+SUM(1,2).js\tJavaScript\tjs");
+    expect(txtContent).toContain("'@danger.py\tPython\tpy");
+    expect(txtContent).toContain("'-1.sql\tSQL\tsql");
+});

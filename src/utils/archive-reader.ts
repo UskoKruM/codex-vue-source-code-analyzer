@@ -4,6 +4,7 @@ import type { FileHeader } from "node-unrar-js";
 import { MAX_ARCHIVE_SIZE } from "@/schemas/archive.schema";
 import type { ExtractedFile } from "@/types/analysis";
 import { shouldIgnorePath } from "@/utils/language-map";
+import { StreamingLineCounter } from "@/utils/line-counter";
 
 export const MAX_ARCHIVE_ENTRIES = 10_000;
 export const MAX_SOURCE_FILE_SIZE = 5 * 1024 * 1024;
@@ -24,7 +25,6 @@ const RAR_SIGNATURES = [
     [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00],
     [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00]
 ] as const;
-const textDecoder = new TextDecoder("utf-8", { fatal: false });
 const crc32Table = Uint32Array.from({ length: 256 }, (_, index) => {
     let value = index;
     for (let bit = 0; bit < 8; bit += 1) {
@@ -42,7 +42,7 @@ interface ZipEntryData {
 interface GuardedZipObject extends JSZip.JSZipObject {
     // JSZip exposes streaming at runtime but omits these members from its public TypeScript declaration.
     // Keep JSZip pinned to 3.10.2 and protect this contract with the archive-reader integration tests.
-    _data?: ZipEntryData;
+    _data?: ZipEntryData | Promise<unknown>;
     internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
 }
 
@@ -51,6 +51,22 @@ interface PreparedZipEntry {
     expectedCrc32: number;
     path: string;
     uncompressedSize: number;
+}
+
+interface RarDataFileRecord {
+    file: unknown;
+    fd: number;
+}
+
+interface GuardedRarExtractor {
+    dataFileMap: Record<number, string>;
+    dataFiles: Record<string, RarDataFileRecord>;
+    write(fd: number, buffer: number, size: number): boolean;
+}
+
+interface RarWriteGuard {
+    exceededFileLimit: boolean;
+    exceededTotalLimit: boolean;
 }
 
 export interface ArchiveReadResult {
@@ -90,6 +106,26 @@ function safeArchivePath(path: string): string {
 
 function validSize(value: number): boolean {
     return Number.isSafeInteger(value) && value >= 0;
+}
+
+function zipEntryMetadata(entry: GuardedZipObject): ZipEntryData {
+    const data = entry._data;
+    if (
+        data
+        && "compressedSize" in data
+        && "uncompressedSize" in data
+        && "crc32" in data
+    ) {
+        return data;
+    }
+
+    // JSZip 3.10.x replaces a valid zero-byte CompressedObject with a resolved
+    // Promise for an empty string, so its private size fields no longer exist.
+    if (data && "then" in data && typeof data.then === "function") {
+        return { compressedSize: 0, uncompressedSize: 0, crc32: 0 };
+    }
+
+    throw new Error("No se pudieron verificar los tamaños internos del archivo ZIP.");
 }
 
 function compressionRatio(compressedSize: number, uncompressedSize: number): number {
@@ -145,22 +181,14 @@ function looksBinary(data: Uint8Array): boolean {
     return false;
 }
 
-function decodeSource(path: string, data: Uint8Array): ExtractedFile | undefined {
+function analyzeSource(path: string, data: Uint8Array): ExtractedFile | undefined {
     if (data.length > MAX_SOURCE_FILE_SIZE || looksBinary(data)) {
         return undefined;
     }
 
-    return { path, content: textDecoder.decode(data), size: data.byteLength };
-}
-
-function concatenateChunks(chunks: Uint8Array[], totalSize: number): Uint8Array {
-    const result = new Uint8Array(totalSize);
-    let offset = 0;
-    for (const chunk of chunks) {
-        result.set(chunk, offset);
-        offset += chunk.byteLength;
-    }
-    return result;
+    const counter = new StreamingLineCounter();
+    counter.push(data);
+    return { path, lines: counter.finish(), size: data.byteLength };
 }
 
 function updateCrc32(current: number, data: Uint8Array): number {
@@ -178,8 +206,9 @@ function extractZipEntry(
     expectedCrc32: number
 ): Promise<ExtractedFile | undefined> {
     return new Promise((resolve, reject) => {
-        const chunks: Uint8Array[] = [];
+        const counter = new StreamingLineCounter();
         let crc32 = 0xffffffff;
+        let isBinary = false;
         let totalSize = 0;
         let sampleSize = 0;
         let settled = false;
@@ -207,13 +236,13 @@ function extractZipEntry(
                     const sample = chunk.subarray(0, remainingSample);
                     sampleSize += sample.byteLength;
                     if (looksBinary(sample)) {
-                        stop();
-                        resolve(undefined);
-                        return;
+                        isBinary = true;
                     }
                 }
                 crc32 = updateCrc32(crc32, chunk);
-                chunks.push(chunk);
+                if (!isBinary) {
+                    counter.push(chunk);
+                }
             })
             .on("error", (error) => {
                 if (!settled) {
@@ -229,11 +258,52 @@ function extractZipEntry(
                         reject(new Error("El archivo ZIP está dañado: la verificación CRC no coincide."));
                         return;
                     }
-                    resolve(decodeSource(path, concatenateChunks(chunks, totalSize)));
+                    resolve(isBinary ? undefined : { path, lines: counter.finish(), size: totalSize });
                 }
             })
             .resume();
     });
+}
+
+function guardRarWrites(extractor: GuardedRarExtractor): RarWriteGuard {
+    const originalWrite = extractor.write.bind(extractor);
+    const bytesByFileDescriptor = new Map<number, number>();
+    const guard: RarWriteGuard = { exceededFileLimit: false, exceededTotalLimit: false };
+    let totalWritten = 0;
+
+    extractor.write = (fileDescriptor, buffer, size) => {
+        if (!validSize(size)) {
+            guard.exceededFileLimit = true;
+            return false;
+        }
+
+        const fileSize = (bytesByFileDescriptor.get(fileDescriptor) ?? 0) + size;
+        const nextTotal = totalWritten + size;
+        if (fileSize > MAX_SOURCE_FILE_SIZE) {
+            guard.exceededFileLimit = true;
+            return false;
+        }
+        if (nextTotal > MAX_TOTAL_SOURCE_SIZE) {
+            guard.exceededTotalLimit = true;
+            return false;
+        }
+
+        bytesByFileDescriptor.set(fileDescriptor, fileSize);
+        totalWritten = nextTotal;
+        return originalWrite(fileDescriptor, buffer, size);
+    };
+
+    return guard;
+}
+
+function releaseRarEntry(extractor: GuardedRarExtractor, entryName: string): void {
+    const extractedName = `*Extracted*/${entryName}`;
+    for (const [fileDescriptor, mappedName] of Object.entries(extractor.dataFileMap)) {
+        if (mappedName === extractedName) {
+            delete extractor.dataFileMap[Number(fileDescriptor)];
+        }
+    }
+    delete extractor.dataFiles[extractedName];
 }
 
 function prepareZipEntries(archive: JSZip): { entries: PreparedZipEntry[]; ignoredFiles: number } {
@@ -260,20 +330,18 @@ function prepareZipEntries(archive: JSZip): { entries: PreparedZipEntry[]; ignor
         if (entry.dir) {
             continue;
         }
-        if (!entry._data) {
-            throw new Error("No se pudieron verificar los tamaños internos del archivo ZIP.");
-        }
+        const metadata = zipEntryMetadata(entry);
 
         const isSource = !shouldIgnorePath(path);
-        enforceEntryMetadata(entry._data.compressedSize, entry._data.uncompressedSize, isSource);
-        totalUncompressedSize += entry._data.uncompressedSize;
+        enforceEntryMetadata(metadata.compressedSize, metadata.uncompressedSize, isSource);
+        totalUncompressedSize += metadata.uncompressedSize;
         if (isSource) {
-            totalSourceSize += entry._data.uncompressedSize;
+            totalSourceSize += metadata.uncompressedSize;
             entries.push({
                 entry,
-                expectedCrc32: entry._data.crc32,
+                expectedCrc32: metadata.crc32,
                 path,
-                uncompressedSize: entry._data.uncompressedSize
+                uncompressedSize: metadata.uncompressedSize
             });
         } else {
             ignoredFiles += 1;
@@ -354,7 +422,10 @@ async function readRar(file: File, onProgress: (value: number) => void): Promise
     if (!wasmResponse.ok) {
         throw new Error("No se pudo cargar el lector RAR.");
     }
-    const extractor = await createExtractorFromData({ data: archiveData, wasmBinary: await wasmResponse.arrayBuffer() });
+    const extractor = await createExtractorFromData({
+        data: archiveData,
+        wasmBinary: await wasmResponse.arrayBuffer()
+    });
     const listing = extractor.getFileList();
     const headers = [...listing.fileHeaders];
     if (listing.arcHeader.flags.volume || listing.arcHeader.flags.solid || headers.some((header) => header.flags.solid)) {
@@ -362,27 +433,43 @@ async function readRar(file: File, onProgress: (value: number) => void): Promise
     }
 
     const prepared = prepareRarHeaders(headers);
+    const guardedExtractor = extractor as unknown as GuardedRarExtractor;
+    const writeGuard = guardRarWrites(guardedExtractor);
     const extracted = extractor.extract({ files: prepared.sourceNames }).files;
     const files: ExtractedFile[] = [];
     let ignoredFiles = prepared.ignoredFiles;
     let totalSize = 0;
     let index = 0;
 
-    for (const entry of extracted) {
-        const path = safeArchivePath(entry.fileHeader.name);
-        if (entry.extraction && entry.extraction.byteLength !== entry.fileHeader.unpSize) {
-            throw new Error("El archivo RAR está dañado: el tamaño extraído no coincide con el declarado.");
+    try {
+        for (const entry of extracted) {
+            const path = safeArchivePath(entry.fileHeader.name);
+            try {
+                if (entry.extraction && entry.extraction.byteLength !== entry.fileHeader.unpSize) {
+                    throw new Error("El archivo RAR está dañado: el tamaño extraído no coincide con el declarado.");
+                }
+                const analyzed = entry.extraction ? analyzeSource(path, entry.extraction) : undefined;
+                if (analyzed) {
+                    totalSize += analyzed.size;
+                    enforceTotals(totalSize, totalSize);
+                    files.push(analyzed);
+                } else {
+                    ignoredFiles += 1;
+                }
+            } finally {
+                releaseRarEntry(guardedExtractor, entry.fileHeader.name);
+            }
+            index += 1;
+            onProgress(Math.round((index / Math.max(prepared.sourceNames.length, 1)) * 100));
         }
-        const decoded = entry.extraction ? decodeSource(path, entry.extraction) : undefined;
-        if (decoded) {
-            totalSize += decoded.size;
-            enforceTotals(totalSize, totalSize);
-            files.push(decoded);
-        } else {
-            ignoredFiles += 1;
+    } catch (error) {
+        if (writeGuard.exceededFileLimit) {
+            throw new Error("Un archivo de código supera el límite seguro de 5 MB durante la extracción.");
         }
-        index += 1;
-        onProgress(Math.round((index / Math.max(prepared.sourceNames.length, 1)) * 100));
+        if (writeGuard.exceededTotalLimit) {
+            throw new Error("El código extraído supera el límite seguro de 50 MB durante la extracción.");
+        }
+        throw error;
     }
 
     return { files, ignoredFiles };

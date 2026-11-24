@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { publicAssetUrl } from "@/utils/public-asset";
+
 defineOptions({ name: "AppHeader" });
 
 defineProps<{
@@ -9,6 +11,8 @@ defineProps<{
 defineEmits<{
     toggleTheme: [];
 }>();
+
+const faviconUrl = publicAssetUrl("favicon.svg");
 </script>
 
 <template>
@@ -16,7 +20,7 @@ defineEmits<{
         <div class="page-shell header-content">
             <a class="brand" href="#top" :aria-label="`${appName}, inicio`">
                 <span class="brand-mark">
-                    <img :src="'/favicon.svg'" alt="" />
+                    <img :src="faviconUrl" alt="" />
                 </span>
                 <span>
                     <strong>{{ appName }}</strong>

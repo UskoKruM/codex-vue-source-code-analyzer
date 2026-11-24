@@ -1,41 +1,58 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useProjectAnalyzer } from "@/composables/useProjectAnalyzer";
-import { readArchive } from "@/utils/archive-reader";
-import type { ArchiveReadResult } from "@/utils/archive-reader";
+import type { ProjectAnalysis } from "@/types/analysis";
+import { startProjectAnalysis } from "@/workers/project-analyzer.client";
 
-vi.mock("@/utils/archive-reader", () => ({
-    readArchive: vi.fn()
+vi.mock("@/workers/project-analyzer.client", () => ({
+    startProjectAnalysis: vi.fn()
 }));
 
-const mockedReadArchive = vi.mocked(readArchive);
+const mockedStartProjectAnalysis = vi.mocked(startProjectAnalysis);
 
 function createArchive(name = "project.zip"): File {
     return new File(["archive-content"], name, { type: "application/zip" });
 }
 
+function projectAnalysis(overrides: Partial<ProjectAnalysis> = {}): ProjectAnalysis {
+    return {
+        archiveName: "project.zip",
+        archiveSize: 15,
+        analyzedAt: "2026-11-24T12:00:00.000Z",
+        totalLines: 1,
+        totalFiles: 1,
+        ignoredFiles: 3,
+        languages: [],
+        extensions: [],
+        files: [],
+        ...overrides
+    };
+}
+
+function resolvedTask(result = projectAnalysis()) {
+    return { cancel: vi.fn(), promise: Promise.resolve(result) };
+}
+
 describe("useProjectAnalyzer", () => {
     beforeEach(() => {
-        mockedReadArchive.mockReset();
+        mockedStartProjectAnalysis.mockReset();
     });
 
-    it("rechaza el archivo antes de extraerlo cuando no es compatible", async () => {
+    it("rechaza el archivo antes de crear el proceso aislado cuando no es compatible", async () => {
         const analyzer = useProjectAnalyzer();
 
         await analyzer.analyze(createArchive("project.txt"));
 
-        expect(mockedReadArchive).not.toHaveBeenCalled();
+        expect(mockedStartProjectAnalysis).not.toHaveBeenCalled();
         expect(analyzer.status.value).toBe("error");
         expect(analyzer.errorMessage.value).toContain("Formato no compatible");
         expect(analyzer.isProcessing.value).toBe(false);
     });
 
-    it("informa el progreso y completa el análisis", async () => {
-        mockedReadArchive.mockImplementation((_file, onProgress) => {
-            onProgress(50);
-            return Promise.resolve({
-                files: [{ path: "src/main.ts", content: "const ready = true;\n", size: 20 }],
-                ignoredFiles: 3
-            });
+    it("informa el progreso y completa el análisis recibido del worker", async () => {
+        mockedStartProjectAnalysis.mockImplementation((_file, onProgress) => {
+            onProgress("extracting", 51);
+            onProgress("analyzing", 94);
+            return resolvedTask();
         });
         const analyzer = useProjectAnalyzer();
 
@@ -52,13 +69,14 @@ describe("useProjectAnalyzer", () => {
         expect(analyzer.errorMessage.value).toBe("");
     });
 
-    it("mantiene el estado de procesamiento mientras la extracción está pendiente", async () => {
-        let resolveExtraction!: (result: ArchiveReadResult) => void;
-        mockedReadArchive.mockReturnValue(
-            new Promise<ArchiveReadResult>((resolve) => {
-                resolveExtraction = resolve;
+    it("mantiene el estado de procesamiento mientras el worker está pendiente", async () => {
+        let resolveAnalysis!: (result: ProjectAnalysis) => void;
+        mockedStartProjectAnalysis.mockReturnValue({
+            cancel: vi.fn(),
+            promise: new Promise<ProjectAnalysis>((resolve) => {
+                resolveAnalysis = resolve;
             })
-        );
+        });
         const analyzer = useProjectAnalyzer();
 
         const pendingAnalysis = analyzer.analyze(createArchive());
@@ -66,51 +84,108 @@ describe("useProjectAnalyzer", () => {
         expect(analyzer.status.value).toBe("extracting");
         expect(analyzer.isProcessing.value).toBe(true);
 
-        resolveExtraction({
-            files: [{ path: "README.md", content: "# Project", size: 9 }],
-            ignoredFiles: 0
-        });
+        resolveAnalysis(projectAnalysis());
         await pendingAnalysis;
 
         expect(analyzer.status.value).toBe("complete");
         expect(analyzer.isProcessing.value).toBe(false);
     });
 
-    it("muestra un mensaje específico cuando el archivo no contiene código compatible", async () => {
-        mockedReadArchive.mockResolvedValue({ files: [], ignoredFiles: 2 });
+    it("conserva el mensaje de un error del worker", async () => {
+        mockedStartProjectAnalysis.mockReturnValue({
+            cancel: vi.fn(),
+            promise: Promise.reject(new Error("ZIP dañado"))
+        });
         const analyzer = useProjectAnalyzer();
 
         await analyzer.analyze(createArchive());
 
         expect(analyzer.status.value).toBe("error");
         expect(analyzer.progress.value).toBe(0);
-        expect(analyzer.errorMessage.value).toContain("No se encontraron archivos de código fuente");
-    });
-
-    it("conserva el mensaje de un error de extracción", async () => {
-        mockedReadArchive.mockRejectedValue(new Error("ZIP dañado"));
-        const analyzer = useProjectAnalyzer();
-
-        await analyzer.analyze(createArchive());
-
-        expect(analyzer.status.value).toBe("error");
         expect(analyzer.errorMessage.value).toBe("ZIP dañado");
     });
 
-    it("usa el mensaje genérico para errores desconocidos", async () => {
-        mockedReadArchive.mockRejectedValue("falló");
+    it("propaga otros errores aislados", async () => {
+        mockedStartProjectAnalysis.mockReturnValue({ cancel: vi.fn(), promise: Promise.reject(new Error("falló")) });
         const analyzer = useProjectAnalyzer();
 
         await analyzer.analyze(createArchive());
 
-        expect(analyzer.errorMessage.value).toBe("Ocurrió un error inesperado al analizar el proyecto.");
+        expect(analyzer.errorMessage.value).toBe("falló");
     });
 
-    it("restablece todos los datos del análisis", async () => {
-        mockedReadArchive.mockResolvedValue({
-            files: [{ path: "src/main.js", content: "console.log('ok')", size: 17 }],
-            ignoredFiles: 0
+    it("termina el worker activo al cancelar", async () => {
+        let rejectAnalysis!: (error: Error) => void;
+        const cancel = vi.fn(() => rejectAnalysis(new Error("Análisis cancelado.")));
+        mockedStartProjectAnalysis.mockReturnValue({
+            cancel,
+            promise: new Promise<ProjectAnalysis>((_resolve, reject) => {
+                rejectAnalysis = reject;
+            })
         });
+        const analyzer = useProjectAnalyzer();
+        const pendingAnalysis = analyzer.analyze(createArchive());
+
+        analyzer.cancel();
+        await pendingAnalysis;
+
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(analyzer.status.value).toBe("idle");
+        expect(analyzer.progress.value).toBe(0);
+        expect(analyzer.errorMessage.value).toBe("");
+    });
+
+    it("cancela el análisis anterior y conserva únicamente el resultado más reciente", async () => {
+        let rejectFirst!: (error: Error) => void;
+        const cancelFirst = vi.fn(() => rejectFirst(new Error("Análisis cancelado.")));
+        mockedStartProjectAnalysis
+            .mockReturnValueOnce({
+                cancel: cancelFirst,
+                promise: new Promise<ProjectAnalysis>((_resolve, reject) => {
+                    rejectFirst = reject;
+                })
+            })
+            .mockReturnValueOnce(resolvedTask(projectAnalysis({ archiveName: "second.zip", totalLines: 2 })));
+        const analyzer = useProjectAnalyzer();
+
+        const firstAnalysis = analyzer.analyze(createArchive("first.zip"));
+        const secondAnalysis = analyzer.analyze(createArchive("second.zip"));
+        await Promise.all([firstAnalysis, secondAnalysis]);
+
+        expect(cancelFirst).toHaveBeenCalledOnce();
+        expect(analyzer.analysis.value?.archiveName).toBe("second.zip");
+        expect(analyzer.analysis.value?.totalLines).toBe(2);
+        expect(analyzer.status.value).toBe("complete");
+    });
+
+    it("ignora actualizaciones tardías de un worker reemplazado", async () => {
+        let firstProgress!: (status: "extracting" | "analyzing", value: number) => void;
+        let rejectFirst!: (error: Error) => void;
+        mockedStartProjectAnalysis
+            .mockImplementationOnce((_file, onProgress) => {
+                firstProgress = onProgress;
+                return {
+                    cancel: () => rejectFirst(new Error("Análisis cancelado.")),
+                    promise: new Promise<ProjectAnalysis>((_resolve, reject) => {
+                        rejectFirst = reject;
+                    })
+                };
+            })
+            .mockReturnValueOnce(resolvedTask(projectAnalysis({ archiveName: "current.zip" })));
+        const analyzer = useProjectAnalyzer();
+
+        const firstAnalysis = analyzer.analyze(createArchive("old.zip"));
+        await analyzer.analyze(createArchive("current.zip"));
+        firstProgress("extracting", 10);
+        await firstAnalysis;
+
+        expect(analyzer.status.value).toBe("complete");
+        expect(analyzer.progress.value).toBe(100);
+        expect(analyzer.analysis.value?.archiveName).toBe("current.zip");
+    });
+
+    it("restablece todos los datos de un análisis completado", async () => {
+        mockedStartProjectAnalysis.mockReturnValue(resolvedTask());
         const analyzer = useProjectAnalyzer();
         await analyzer.analyze(createArchive());
 
@@ -120,5 +195,25 @@ describe("useProjectAnalyzer", () => {
         expect(analyzer.progress.value).toBe(0);
         expect(analyzer.analysis.value).toBeUndefined();
         expect(analyzer.errorMessage.value).toBe("");
+    });
+
+    it("restablece y termina un worker que aún está activo", async () => {
+        let rejectAnalysis!: (error: Error) => void;
+        const cancel = vi.fn(() => rejectAnalysis(new Error("Análisis cancelado.")));
+        mockedStartProjectAnalysis.mockReturnValue({
+            cancel,
+            promise: new Promise<ProjectAnalysis>((_resolve, reject) => {
+                rejectAnalysis = reject;
+            })
+        });
+        const analyzer = useProjectAnalyzer();
+        const pendingAnalysis = analyzer.analyze(createArchive());
+
+        analyzer.reset();
+        await pendingAnalysis;
+
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(analyzer.analysis.value).toBeUndefined();
+        expect(analyzer.status.value).toBe("idle");
     });
 });

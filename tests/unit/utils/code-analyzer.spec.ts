@@ -19,9 +19,9 @@ describe("analyzeProjectFiles", () => {
         const archive = new File(["archive"], "sample.zip", { type: "application/zip" });
         const result = analyzeProjectFiles(
             [
-                { path: "src/App.vue", content: "<template>\n\n</template>", size: 22 },
-                { path: "src/main.ts", content: "const app = true;\napp;", size: 22 },
-                { path: "src/env.ts", content: "export {};", size: 10 }
+                { path: "src/App.vue", lines: 2, size: 22 },
+                { path: "src/main.ts", lines: 2, size: 22 },
+                { path: "src/env.ts", lines: 1, size: 10 }
             ],
             archive,
             3,
@@ -44,7 +44,7 @@ describe("analyzeProjectFiles", () => {
 
     it("returns zero percentages for projects without visible lines", () => {
         const result = analyzeProjectFiles(
-            [{ path: "src/empty.ts", content: "\n  \n", size: 3 }],
+            [{ path: "src/empty.ts", lines: 0, size: 3 }],
             new File(["zip"], "empty-lines.zip")
         );
 
@@ -55,7 +55,7 @@ describe("analyzeProjectFiles", () => {
 
     it("falls back to plain text metadata for unknown files", () => {
         const result = analyzeProjectFiles(
-            [{ path: "notes.custom", content: "one\ntwo", size: 7 }],
+            [{ path: "notes.custom", lines: 2, size: 7 }],
             new File(["zip"], "unknown.zip")
         );
 

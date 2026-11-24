@@ -28,6 +28,46 @@ test("analyzes a ZIP project and reports source composition", async ({ page }) =
     await expect(page.getByText("main.ts", { exact: true })).toBeVisible();
 });
 
+test("accepts zero-byte source files and includes them in the report", async ({ page }) => {
+    const zip = new JSZip();
+    zip.file("src/componentsMap.ts", "");
+    zip.file("src/main.ts", "export const ready = true;\n");
+    const archive = await zip.generateAsync({ type: "nodebuffer" });
+
+    await page.goto("/");
+    await page.locator("input[type='file']").setInputFiles({
+        name: "empty-source.zip",
+        mimeType: "application/zip",
+        buffer: archive
+    });
+
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toBeVisible();
+    await expect(page.getByText("componentsMap.ts", { exact: true })).toBeVisible();
+    await expect(page.getByText("main.ts", { exact: true })).toBeVisible();
+    await expect(page.locator(".metric-card").nth(1).locator("strong")).toHaveText("2");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("cancels an active worker without leaving a partial report", async ({ page }) => {
+    const zip = new JSZip();
+    for (let index = 0; index < 800; index += 1) {
+        zip.file(`src/generated-${index}.ts`, `export const value${index} = ${index};\n`);
+    }
+    const archive = await zip.generateAsync({ type: "nodebuffer" });
+
+    await page.goto("/");
+    await page.locator("input[type='file']").setInputFiles({
+        name: "cancel-project.zip",
+        mimeType: "application/zip",
+        buffer: archive
+    });
+    await page.getByRole("button", { name: "Cancelar análisis" }).click();
+
+    await expect(page.getByText("Arrastra tu proyecto aquí")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("switches theme and persists it after reload", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "Activar modo oscuro" }).click();

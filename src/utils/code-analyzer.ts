@@ -1,13 +1,6 @@
 import type { BreakdownItem, ExtractedFile, FileAnalysis, ProjectAnalysis } from "@/types/analysis";
 import { getExtension, getLanguageDefinition } from "@/utils/language-map";
-
-export function countNonBlankLines(content: string): number {
-    if (content.length === 0) {
-        return 0;
-    }
-
-    return content.split(/\r?\n/u).reduce((total, line) => total + (line.trim().length > 0 ? 1 : 0), 0);
-}
+export { countNonBlankLines } from "@/utils/line-counter";
 
 function percentageOf(value: number, total: number): number {
     return total === 0 ? 0 : (value / total) * 100;
@@ -53,7 +46,7 @@ export function analyzeProjectFiles(
             extension,
             language: definition.language,
             color: definition.color,
-            lines: countNonBlankLines(file.content),
+            lines: file.lines,
             size: file.size,
             percentage: 0
         };

@@ -80,7 +80,7 @@ describe("readArchive", () => {
         const result = await readArchive(archive, onProgress);
 
         expect(result.files.map((file) => file.path)).toEqual(["src/App.vue", "src/main.ts"]);
-        expect(result.files[0]?.content).toContain("<template>");
+        expect(result.files[0]?.lines).toBe(3);
         expect(result.files[1]?.size).toBe(new TextEncoder().encode("const ready = true;").byteLength);
         expect(result.ignoredFiles).toBe(3);
         expect(onProgress).toHaveBeenLastCalledWith(100);
@@ -92,6 +92,20 @@ describe("readArchive", () => {
         const result = await readArchive(archive, vi.fn());
 
         expect(result.files[0]?.path).toBe("src/feature.ts");
+    });
+
+    it("accepts valid zero-byte source entries represented internally as promises by JSZip", async () => {
+        const archive = await zipFile({
+            "src/empty.ts": "",
+            "src/main.ts": "export const ready = true;"
+        });
+
+        const result = await readArchive(archive, vi.fn());
+
+        expect(result.files).toEqual(expect.arrayContaining([
+            expect.objectContaining({ path: "src/empty.ts", size: 0, lines: 0 }),
+            expect.objectContaining({ path: "src/main.ts", lines: 1 })
+        ]));
     });
 
     it("rejects unsupported archive formats", async () => {
@@ -118,6 +132,8 @@ describe("readArchive", () => {
     it("rejects solid RAR archives before extracting their contents", async () => {
         const extract = vi.fn();
         mockedCreateExtractor.mockResolvedValue({
+            dataFileMap: {},
+            dataFiles: {},
             getFileList: () => ({
                 arcHeader: { comment: "", flags: { ...defaultRarFlags, solid: true } },
                 fileHeaders: generator([rarHeader({ flags: { directory: false, encrypted: false, solid: true } })])
@@ -150,6 +166,8 @@ describe("readArchive", () => {
         const sourceHeader = rarHeader({ packSize: content.byteLength, unpSize: content.byteLength });
         const ignoredHeader = rarHeader({ name: "public/logo.png", packSize: 3, unpSize: 3 });
         mockedCreateExtractor.mockResolvedValue({
+            dataFileMap: {},
+            dataFiles: {},
             getFileList: () => ({
                 arcHeader: { comment: "", flags: defaultRarFlags },
                 fileHeaders: generator([sourceHeader, ignoredHeader])
@@ -160,7 +178,8 @@ describe("readArchive", () => {
                     fileHeader: sourceHeader,
                     extraction: name === sourceHeader.name ? content : new Uint8Array()
                 })))
-            }))
+            })),
+            write: vi.fn(() => true)
         } as never);
 
         const result = await readArchive(rarFile(), vi.fn());
@@ -168,6 +187,64 @@ describe("readArchive", () => {
         expect(result.files).toHaveLength(1);
         expect(result.files[0]?.path).toBe("src/main.ts");
         expect(result.ignoredFiles).toBe(1);
+    });
+
+    it("stops RAR output before an entry can exceed the real byte limit", async () => {
+        const sourceHeader = rarHeader({ packSize: 20, unpSize: 20 });
+        const originalWrite = vi.fn((_fileDescriptor: number, _buffer: number, _size: number) => true);
+        const extractor = {
+            dataFileMap: {},
+            dataFiles: {},
+            getFileList: () => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                fileHeaders: generator([sourceHeader])
+            }),
+            write: originalWrite,
+            extract: vi.fn(() => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                files: (function* extractFiles() {
+                    if (!extractor.write(1, 0, MAX_SOURCE_FILE_SIZE + 1)) {
+                        throw new Error("write rejected");
+                    }
+                    yield { fileHeader: sourceHeader, extraction: new Uint8Array() };
+                })()
+            }))
+        };
+        mockedCreateExtractor.mockResolvedValue(extractor as never);
+
+        await expect(readArchive(rarFile(), vi.fn()))
+            .rejects.toThrow("supera el límite seguro de 5 MB durante la extracción");
+        expect(originalWrite).not.toHaveBeenCalled();
+    });
+
+    it("stops RAR output before cumulative writes exceed the real total limit", async () => {
+        const headers = Array.from({ length: 11 }, (_, index) => rarHeader({ name: `src/file-${index}.ts` }));
+        const originalWrite = vi.fn((_fileDescriptor: number, _buffer: number, _size: number) => true);
+        const extractor = {
+            dataFileMap: {},
+            dataFiles: {},
+            getFileList: () => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                fileHeaders: generator(headers)
+            }),
+            write: originalWrite,
+            extract: vi.fn(() => ({
+                arcHeader: { comment: "", flags: defaultRarFlags },
+                files: (function* extractFiles() {
+                    for (let index = 0; index < headers.length; index += 1) {
+                        if (!extractor.write(index + 1, 0, MAX_SOURCE_FILE_SIZE)) {
+                            throw new Error("write rejected");
+                        }
+                    }
+                    yield { fileHeader: headers[0]!, extraction: new Uint8Array() };
+                })()
+            }))
+        };
+        mockedCreateExtractor.mockResolvedValue(extractor as never);
+
+        await expect(readArchive(rarFile(), vi.fn()))
+            .rejects.toThrow("supera el límite seguro de 50 MB durante la extracción");
+        expect(originalWrite).toHaveBeenCalledTimes(10);
     });
 
     it("rejects unsafe traversal paths", async () => {

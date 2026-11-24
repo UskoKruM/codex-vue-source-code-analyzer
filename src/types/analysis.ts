@@ -2,7 +2,7 @@ export type AnalysisStatus = "idle" | "validating" | "extracting" | "analyzing" 
 
 export interface ExtractedFile {
     path: string;
-    content: string;
+    lines: number;
     size: number;
 }
 

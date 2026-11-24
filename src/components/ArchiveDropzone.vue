@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import type { AnalysisStatus } from "@/types/analysis";
+import { publicAssetUrl } from "@/utils/public-asset";
 
 defineOptions({ name: "ArchiveDropzone" });
 
@@ -11,10 +12,12 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+    cancel: [];
     select: [file: File];
 }>();
 
 const input = ref<HTMLInputElement>();
+const faviconUrl = publicAssetUrl("favicon.svg");
 const isDragging = ref(false);
 const isProcessing = computed(() => ["validating", "extracting", "analyzing"].includes(props.status));
 const statusText = computed(() => {
@@ -89,12 +92,15 @@ function onDrop(event: DragEvent): void {
             <template v-if="isProcessing">
                 <div class="processing-orbit" aria-hidden="true">
                     <span></span>
-                    <img :src="'/favicon.svg'" alt="" />
+                    <img :src="faviconUrl" alt="" />
                 </div>
                 <strong>{{ statusText }}</strong>
                 <p>El análisis ocurre únicamente en este navegador.</p>
                 <UProgress class="upload-progress" :model-value="progress" color="primary" />
                 <span class="progress-value">{{ progress }}%</span>
+                <UButton class="cancel-analysis" color="neutral" variant="ghost" @click.stop="emit('cancel')">
+                    Cancelar análisis
+                </UButton>
             </template>
             <template v-else>
                 <div class="upload-icon" :class="{ 'upload-icon-success': status === 'complete' }" aria-hidden="true">

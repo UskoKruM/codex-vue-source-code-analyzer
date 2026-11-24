@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import TruncatedText from "@/components/TruncatedText.vue";
 import type { FileAnalysis, FileSortKey, SortDirection } from "@/types/analysis";
 import { formatBytes, formatNumber, formatPercentage, formatUtcFilenameTimestamp } from "@/utils/formatters";
+import { escapeCsvCell, sanitizeDownloadBaseName, sanitizeTsvCell } from "@/utils/report-export";
 
 defineOptions({ name: "FileReportTable" });
 
@@ -50,10 +51,6 @@ function sortMarker(key: FileSortKey): string {
     return sortDirection.value === "asc" ? "↑" : "↓";
 }
 
-function escapeCsv(value: string | number): string {
-    return `"${String(value).replaceAll('"', '""')}"`;
-}
-
 const reportHeader = ["Archivo", "Lenguaje", "Extensión", "Líneas", "Porcentaje", "Bytes"];
 
 function reportRows(): Array<Array<string | number>> {
@@ -72,19 +69,18 @@ function downloadReport(content: string, extension: "csv" | "txt", type: string)
     const anchor = document.createElement("a");
     const timestamp = formatUtcFilenameTimestamp(new Date());
     anchor.href = url;
-    anchor.download = `${props.archiveName.replace(/\.(?:zip|rar)$/iu, "")}-reporte_${timestamp}.${extension}`;
+    anchor.download = `${sanitizeDownloadBaseName(props.archiveName)}-reporte_${timestamp}.${extension}`;
     anchor.click();
     URL.revokeObjectURL(url);
 }
 
 function exportCsv(): void {
-    const csv = [reportHeader, ...reportRows()].map((row) => row.map(escapeCsv).join(",")).join("\n");
+    const csv = [reportHeader, ...reportRows()].map((row) => row.map(escapeCsvCell).join(",")).join("\n");
     downloadReport(csv, "csv", "text/csv;charset=utf-8");
 }
 
 function exportTxt(): void {
-    const sanitize = (value: string | number): string => String(value).replace(/[\t\r\n]+/gu, " ");
-    const text = [reportHeader, ...reportRows()].map((row) => row.map(sanitize).join("\t")).join("\n");
+    const text = [reportHeader, ...reportRows()].map((row) => row.map(sanitizeTsvCell).join("\t")).join("\n");
     downloadReport(text, "txt", "text/plain;charset=utf-8");
 }
 </script>

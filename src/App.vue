@@ -9,11 +9,13 @@ import LanguageOverview from "@/components/LanguageOverview.vue";
 import { useProjectAnalyzer } from "@/composables/useProjectAnalyzer";
 import { useTheme } from "@/composables/useTheme";
 import { env } from "@/config/env";
+import { publicAssetUrl } from "@/utils/public-asset";
 
 const appName = env.VITE_APP_NAME;
+const faviconUrl = publicAssetUrl("favicon.svg");
 const ProjectCharts = defineAsyncComponent(() => import("@/components/ProjectCharts.vue"));
 const { isDark, toggleTheme } = useTheme();
-const { analysis, analyze, errorMessage, progress, reset, status } = useProjectAnalyzer();
+const { analysis, analyze, cancel, errorMessage, progress, reset, status } = useProjectAnalyzer();
 const resultsSection = ref<HTMLElement>();
 const uploadSection = ref<HTMLElement>();
 
@@ -46,6 +48,7 @@ async function resetAndReturn(): Promise<void> {
                             :status="status"
                             :progress="progress"
                             :error-message="errorMessage"
+                            @cancel="cancel"
                             @select="analyzeAndReveal"
                         />
                     </div>
@@ -89,7 +92,7 @@ async function resetAndReturn(): Promise<void> {
             <footer>
                 <div class="page-shell footer-content">
                     <span>
-                        <span class="footer-logo"><img :src="'/favicon.svg'" alt="" /></span>
+                        <span class="footer-logo"><img :src="faviconUrl" alt="" /></span>
                         {{ appName }}
                     </span>
                     <p>Tus archivos nunca salen de tu navegador.</p>
