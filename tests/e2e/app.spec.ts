@@ -73,6 +73,53 @@ test("cancels an active worker without leaving a partial report", async ({ page 
     await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("resets a completed report and analyzes a second project", async ({ page }) => {
+    const firstZip = new JSZip();
+    firstZip.file("src/first.ts", "export const first = true;\n");
+    const secondZip = new JSZip();
+    secondZip.file("src/second.py", "print('second')\n");
+
+    await page.goto("/");
+    const input = page.locator("input[type='file']");
+    await input.setInputFiles({
+        name: "first-project.zip",
+        mimeType: "application/zip",
+        buffer: await firstZip.generateAsync({ type: "nodebuffer" })
+    });
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toBeVisible();
+    await expect(page.getByText("first.ts", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Analizar otro proyecto" }).click();
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toHaveCount(0);
+    await expect(page.getByText("Arrastra tu proyecto aquí")).toBeVisible();
+
+    await input.setInputFiles({
+        name: "second-project.zip",
+        mimeType: "application/zip",
+        buffer: await secondZip.generateAsync({ type: "nodebuffer" })
+    });
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toBeVisible();
+    await expect(page.getByText("second-project.zip")).toBeVisible();
+    await expect(page.getByText("second.py", { exact: true })).toBeVisible();
+    await expect(page.getByText("first.ts", { exact: true })).toHaveCount(0);
+});
+
+test("reports archives that contain no compatible source files", async ({ page }) => {
+    const zip = new JSZip();
+    zip.file("node_modules/library/index.js", "export const ignored = true;\n");
+    zip.file("public/logo.png", new Uint8Array([0, 1, 2, 3]));
+
+    await page.goto("/");
+    await page.locator("input[type='file']").setInputFiles({
+        name: "assets-only.zip",
+        mimeType: "application/zip",
+        buffer: await zip.generateAsync({ type: "nodebuffer" })
+    });
+
+    await expect(page.getByRole("alert")).toContainText("No se encontraron archivos de código fuente compatibles en el proyecto.");
+    await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toHaveCount(0);
+});
+
 test("switches theme and persists it after reload", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: "Activar modo oscuro" }).click();

@@ -105,13 +105,15 @@ describe("useProjectAnalyzer", () => {
         expect(analyzer.errorMessage.value).toBe("ZIP dañado");
     });
 
-    it("propaga otros errores aislados", async () => {
-        mockedStartProjectAnalysis.mockReturnValue({ cancel: vi.fn(), promise: Promise.reject(new Error("falló")) });
+    it("normaliza rechazos del worker que no son instancias de Error", async () => {
+        // Deliberately simulate a non-conforming third-party worker rejection.
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        mockedStartProjectAnalysis.mockReturnValue({ cancel: vi.fn(), promise: Promise.reject("falló") });
         const analyzer = useProjectAnalyzer();
 
         await analyzer.analyze(createArchive());
 
-        expect(analyzer.errorMessage.value).toBe("falló");
+        expect(analyzer.errorMessage.value).toBe("Ocurrió un error inesperado al analizar el proyecto.");
     });
 
     it("termina el worker activo al cancelar", async () => {
