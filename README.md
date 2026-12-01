@@ -8,7 +8,7 @@ El nombre visible de la aplicación se toma de `VITE_APP_NAME`, definido en `.en
 
 - Carga mediante selector de archivos o arrastrar y soltar.
 - Lectura local de archivos ZIP con JSZip y RAR con `node-unrar-js`/WebAssembly.
-- Procesamiento aislado en un Web Worker, con cancelación manual y límite de tiempo.
+- Procesamiento aislado en un Web Worker, con cancelación manual accesible y límite de tiempo.
 - Validación de formato, tamaño y contenido con Zod.
 - Conteo de líneas con contenido; las líneas vacías o compuestas solo por espacios no se contabilizan.
 - Detección de más de 40 extensiones y nombres especiales como `Dockerfile` y `Makefile`.
@@ -16,6 +16,7 @@ El nombre visible de la aplicación se toma de `VITE_APP_NAME`, definido en `.en
 - Distribución porcentual por lenguaje y por extensión.
 - Tabla detallada con búsqueda, filtro, ordenación y carga progresiva.
 - Exportación del detalle en CSV y TXT, con neutralización de fórmulas para hojas de cálculo.
+- Reinicio del informe para analizar otro proyecto sin recargar la aplicación.
 - Modo claro/oscuro persistente, detección inicial del sistema y transiciones suaves.
 - Interfaz responsive, accesible por teclado y compatible con preferencias de movimiento reducido.
 - Animaciones de entrada mediante `animate.css`.
@@ -32,10 +33,10 @@ Para proteger la memoria del navegador se aplican estos límites:
 - Archivo fuente individual extraído: 5 MB como máximo.
 - Suma de archivos fuente extraídos: 50 MB como máximo.
 - Ratio máximo de compresión para archivos fuente: 200:1.
-- La cuota RAR se aplica también a cada bloque real que WebAssembly intenta escribir, antes de reservarlo en memoria.
+- La cuota RAR se aplica también a cada bloque real que WebAssembly intenta escribir, antes de reservarlo en memoria, y el tamaño final debe coincidir con su cabecera.
 - El proceso aislado se puede cancelar y termina automáticamente si supera los 2 minutos.
 - La firma binaria debe coincidir con el formato declarado y cada entrada ZIP se valida mediante CRC durante la extracción.
-- Se rechazan rutas internas inseguras, duplicadas, excesivamente largas o con caracteres de control.
+- Se rechazan rutas internas absolutas, inseguras, duplicadas después de normalizar separadores, excesivamente largas o con caracteres de control.
 - Se omiten binarios y directorios generados o de dependencias como `node_modules`, `dist`, `build`, `.git`, `coverage`, `vendor`, `.nuxt` y `.next`.
 - Los archivos RAR cifrados, sólidos o multipartes no se procesan desde esta interfaz.
 
@@ -50,9 +51,9 @@ Para proteger la memoria del navegador se aplican estos límites:
 - `animate.css` para transiciones de entrada.
 - ESLint 10 y configuración TypeScript/Vue con información de tipos.
 - Vitest 5, Vue Test Utils y jsdom para pruebas unitarias.
-- Playwright para pruebas E2E en Chromium.
+- Playwright para pruebas E2E en Chromium contra el build real de producción.
 
-Las dependencias fueron instaladas el 3 de octubre de 2026 usando las versiones más recientes compatibles con Node 24. TypeScript se mantiene en `6.0.3`: TypeScript 7 todavía no es compatible con la cadena actual de `vue-tsc` y `typescript-eslint`.
+Las dependencias fueron revisadas el 1 de diciembre de 2026 usando versiones compatibles con Node 24. TypeScript se mantiene en `6.0.3`: TypeScript 7 todavía no es compatible con la cadena actual de `vue-tsc` y `typescript-eslint`.
 
 ## ✅ Requisitos
 
@@ -84,25 +85,26 @@ VITE_APP_NAME=mi-analizador
 VITE_BASE_PATH=/
 ```
 
-El schema exige un nombre no vacío compuesto por letras, números, guion o guion bajo. Para desplegar bajo una subruta, configura una ruta absoluta terminada en `/`, por ejemplo `VITE_BASE_PATH=/tools/source-analyzer/`. Vite, el router y los recursos públicos utilizarán el mismo prefijo.
+El schema exige un nombre no vacío compuesto por letras, números, espacios, guion o guion bajo. Para desplegar bajo una subruta, configura una ruta absoluta terminada en `/`, por ejemplo `VITE_BASE_PATH=/tools/source-analyzer/`. Vite, el router y los recursos públicos utilizarán el mismo prefijo.
 
 ## 🧪 Scripts disponibles
 
-| Comando                   | Descripción                                 |
-| ------------------------- | ------------------------------------------- |
-| `npm run dev`             | Inicia Vite en modo desarrollo.             |
-| `npm run build`           | Genera el bundle de producción en `dist/`.  |
-| `npm run preview`         | Sirve el build generado.                    |
-| `npm run lint`            | Ejecuta ESLint sobre TypeScript y Vue.      |
-| `npm run lint:fix`        | Corrige automáticamente reglas aplicables.  |
-| `npm run typecheck`       | Ejecuta el análisis estático con `vue-tsc`. |
-| `npm run test`            | Ejecuta las pruebas unitarias.              |
-| `npm run test:unit`       | Ejecuta Vitest una vez.                     |
-| `npm run test:unit:watch` | Ejecuta Vitest en modo observación.         |
-| `npm run test:coverage`   | Genera cobertura en `coverage/`.            |
-| `npm run test:e2e`        | Ejecuta Playwright en Chromium.             |
-| `npm run test:e2e:ui`     | Abre la interfaz de Playwright.             |
-| `npm run test:all`        | Ejecuta pruebas unitarias y E2E.            |
+| Comando                       | Descripción                                          |
+| ----------------------------- | ---------------------------------------------------- |
+| `npm run dev`                 | Inicia Vite en modo desarrollo.                      |
+| `npm run build`               | Genera el bundle de producción en `dist/`.           |
+| `npm run preview`             | Sirve el build generado.                             |
+| `npm run lint`                | Ejecuta ESLint sobre TypeScript y Vue.               |
+| `npm run lint:fix`            | Corrige automáticamente reglas aplicables.           |
+| `npm run typecheck`           | Ejecuta el análisis estático con `vue-tsc`.          |
+| `npm run test`                | Ejecuta las pruebas unitarias.                       |
+| `npm run test:unit`           | Ejecuta Vitest una vez.                              |
+| `npm run test:unit:watch`     | Ejecuta Vitest en modo observación.                  |
+| `npm run test:coverage`       | Genera cobertura en `coverage/`.                     |
+| `npm run test:coverage:watch` | Mantiene Vitest y la cobertura en observación.       |
+| `npm run test:e2e`            | Compila producción y ejecuta Playwright en Chromium. |
+| `npm run test:e2e:ui`         | Compila producción y abre la interfaz de Playwright. |
+| `npm run test:all`            | Ejecuta pruebas unitarias, build y E2E.              |
 
 Antes de la primera ejecución E2E puede ser necesario instalar el navegador administrado por Playwright:
 
@@ -115,7 +117,7 @@ npx playwright install chromium
 ```text
 src/
 ├── assets/                 # CSS global, tokens y diseño responsive
-├── components/             # Carga, resumen, breakdowns y tabla
+├── components/             # Carga, resumen, gráficos, breakdowns y tabla
 ├── composables/            # Tema y flujo reactivo de análisis
 ├── config/                 # Lectura y validación del entorno
 ├── schemas/                # Schemas Zod del archivo comprimido
@@ -127,11 +129,12 @@ src/
 tests/
 ├── e2e/                    # Flujo completo en navegador
 ├── unit/
-│   ├── components/
-│   ├── composables/
-│   ├── schemas/
-│   ├── utils/
-│   └── workers/
+│   ├── components/         # Presentación, accesibilidad y ciclo de vida de gráficos
+│   ├── composables/        # Estado, concurrencia, cancelación y tema
+│   ├── schemas/            # Límites exactos y entradas inválidas
+│   ├── utils/              # Extracción, seguridad, conteo y exportación
+│   └── workers/            # Protocolo, errores, timeout y terminación
+├── global-setup.ts         # Servidor preview administrado durante las E2E
 ├── playwright.config.ts
 └── setup.ts
 ```
@@ -160,9 +163,31 @@ Las asociaciones se mantienen en `src/utils/language-map.ts`. Para añadir sopor
 
 ## 🛡️ Calidad
 
-La configuración activa TypeScript estricto, ESLint con reglas informadas por tipos, Vitest con reporte de cobertura y Playwright con capturas/trazas en fallos. El flujo recomendado antes de integrar cambios es:
+La configuración activa TypeScript estricto, ESLint con reglas informadas por tipos, Vitest con reporte de cobertura y Playwright con capturas/trazas en fallos. Las E2E compilan primero la aplicación, levantan el preview mediante un setup global y cierran el servidor al terminar. El paralelismo está limitado a cuatro workers en local y dos en CI para conservar estabilidad sin perder velocidad.
 
-La suite valida, entre otros escenarios, archivos fuente vacíos, ZIP dañados, rutas inseguras, ratios de compresión sospechosos, cuotas reales de escritura RAR, conteo incremental UTF-8, cancelación, timeout, errores del Worker, exportaciones seguras y comportamiento responsive.
+La suite actual contiene 129 pruebas unitarias y 15 pruebas E2E. La cobertura medida con V8 es:
+
+| Métrica    | Cobertura |
+| ---------- | --------: |
+| Statements |    90.72% |
+| Branches   |    84.41% |
+| Functions  |    89.13% |
+| Lines      |    90.98% |
+
+Se validan, entre otros escenarios:
+
+- Archivos fuente vacíos, binarios, formatos incorrectos y proyectos sin código compatible.
+- ZIP dañados, CRC inválido, ratios de compresión sospechosos y exceso de entradas.
+- RAR cifrados, sólidos, multipartes, fallos al cargar WebAssembly y diferencias entre tamaños declarados y extraídos.
+- Rutas absolutas, traversal, caracteres de control y colisiones después de normalizar separadores.
+- Límites por archivo, acumulados y totales, incluyendo entradas que finalmente se omiten.
+- Conteo incremental UTF-8 a través de bloques arbitrarios.
+- Cancelación, sustitución de análisis, timeout, errores y terminación del Web Worker.
+- Renderizado responsive de gráficos, cambios de tema, redimensionado y liberación de recursos ECharts.
+- Búsqueda, filtros, ordenación, carga progresiva, exportaciones seguras y neutralización de fórmulas.
+- Reinicio de un informe y análisis posterior de un segundo proyecto.
+
+El flujo recomendado antes de integrar cambios es:
 
 ```bash
 npm run typecheck
