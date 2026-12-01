@@ -82,10 +82,12 @@ describe("ArchiveDropzone", () => {
         Object.defineProperty(input.element, "files", { value: [file], configurable: true });
 
         await input.trigger("change");
-        await wrapper.get("[role='button']").trigger("drop", { dataTransfer: { files: [file] } });
+        await wrapper.get(".dropzone").trigger("drop", { dataTransfer: { files: [file] } });
 
         expect(wrapper.emitted("select")).toBeUndefined();
-        expect(wrapper.get("[role='button']").attributes("aria-disabled")).toBe("true");
+        expect(wrapper.get(".dropzone").attributes("role")).toBeUndefined();
+        expect(wrapper.get(".dropzone").attributes("tabindex")).toBeUndefined();
+        expect(wrapper.get(".cancel-analysis").attributes("disabled")).toBeUndefined();
     });
 
     it("abre el selector con clic y teclado cuando está disponible", async () => {

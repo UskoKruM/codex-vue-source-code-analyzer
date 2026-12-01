@@ -75,9 +75,8 @@ function onDrop(event: DragEvent): void {
         <div
             class="dropzone animate__animated animate__fadeInRight"
             :class="{ 'is-dragging': isDragging, 'is-processing': isProcessing, 'has-error': status === 'error' }"
-            role="button"
-            tabindex="0"
-            :aria-disabled="isProcessing"
+            :role="isProcessing ? undefined : 'button'"
+            :tabindex="isProcessing ? undefined : 0"
             aria-label="Seleccionar archivo ZIP o RAR"
             @click="openFilePicker"
             @keydown.enter="openFilePicker"

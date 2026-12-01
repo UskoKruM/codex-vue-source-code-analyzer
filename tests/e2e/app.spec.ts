@@ -50,18 +50,23 @@ test("accepts zero-byte source files and includes them in the report", async ({ 
 
 test("cancels an active worker without leaving a partial report", async ({ page }) => {
     const zip = new JSZip();
-    for (let index = 0; index < 800; index += 1) {
-        zip.file(`src/generated-${index}.ts`, `export const value${index} = ${index};\n`);
+    // Keep the worker busy without creating a large fixture in memory. Processing
+    // thousands of entries makes the cancellation state observable deterministically.
+    for (let index = 0; index < 9_000; index += 1) {
+        zip.file(`src/generated-${index}.ts`, "");
     }
     const archive = await zip.generateAsync({ type: "nodebuffer" });
 
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     await page.locator("input[type='file']").setInputFiles({
         name: "cancel-project.zip",
         mimeType: "application/zip",
         buffer: archive
     });
-    await page.getByRole("button", { name: "Cancelar análisis" }).click();
+    const cancelButton = page.getByRole("button", { name: "Cancelar análisis" });
+    await expect(cancelButton).toBeVisible();
+    await cancelButton.click();
 
     await expect(page.getByText("Arrastra tu proyecto aquí")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Radiografía del proyecto" })).toHaveCount(0);

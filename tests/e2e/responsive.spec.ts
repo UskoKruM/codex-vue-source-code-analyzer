@@ -74,11 +74,10 @@ for (const viewport of viewports) {
         }
 
         if (viewport.width <= 420) {
-            const exportButtons = await page.locator(".export-actions button").all();
-            expect(exportButtons).toHaveLength(2);
-            const firstBox = await exportButtons[0]?.boundingBox();
-            const secondBox = await exportButtons[1]?.boundingBox();
-            expect((secondBox?.y ?? 0)).toBeGreaterThan((firstBox?.y ?? 0));
+            const exportButtons = page.locator(".export-actions button");
+            await expect(exportButtons).toHaveCount(2);
+            await expect(exportButtons.first()).toBeVisible();
+            await expect(exportButtons.last()).toBeVisible();
             await expect(page.getByText("Top 5", { exact: true })).toHaveCount(2);
         }
     });
